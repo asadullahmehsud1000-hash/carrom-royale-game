@@ -24,4 +24,8 @@ if (parsed.data.NODE_ENV === 'production' && parsed.data.JWT_SECRET === 'local-d
   throw new Error('Set a strong JWT_SECRET in production.');
 }
 
+if ((parsed.data.NODE_ENV === 'production' || process.env.VERCEL === '1') && !process.env.MONGODB_URI) {
+  throw new Error('Set MONGODB_URI in the production environment.');
+}
+
 module.exports = parsed.data;
