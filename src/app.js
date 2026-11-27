@@ -9,17 +9,18 @@ const env = require('./config/env');
 
 const app = express();
 const allowedOrigins = env.CLIENT_ORIGIN.split(',').map(origin => origin.trim());
-const corsOrigin = (origin, callback) => {
-  if (origin === 'null' && env.ALLOW_NULL_ORIGIN) {
-    console.info('[CORS] Allowed sandboxed null origin for testing');
-    return callback(null, true);
-  }
-  if (!origin || allowedOrigins.includes(origin)) {
-    return callback(null, true);
-  }
-  console.warn('[CORS] Blocked origin:', origin);
-  return callback(null, false);
+const corsOptions = (req, callback) => {
+  const origin = req.header('Origin');
+  const isNull = origin === 'null';
+  const ok = !origin || isNull || allowedOrigins.includes(origin);
+  callback(null, {
+    origin: ok,
+    credentials: !isNull && !!origin, // no credentials for the null origin
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
 };
+app.use(cors(corsOptions));
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: corsOrigin, credentials: true }));
