@@ -8,31 +8,50 @@ const matchesRoutes = require('./routes/matches.routes');
 const env = require('./config/env');
 
 const app = express();
-const allowedOrigins = env.CLIENT_ORIGIN.split(',').map(origin => origin.trim());
+
+const allowedOrigins = (env.CLIENT_ORIGIN || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+// The game runs in a sandboxed Astrocade iframe, so its requests arrive with Origin: "null".
+const allowNullOrigin = String(env.ALLOW_NULL_ORIGIN).toLowerCase() === 'true';
+
 const corsOptions = (req, callback) => {
   const origin = req.header('Origin');
   const isNull = origin === 'null';
-  const ok = !origin || isNull || allowedOrigins.includes(origin);
+
+  let allowed;
+  if (!origin) allowed = true; // curl, server-to-server, same-origin
+  else if (isNull) allowed = allowNullOrigin;
+  else allowed = allowedOrigins.includes(origin);
+
+  if (!allowed) console.warn('[CORS] Blocked origin:', origin);
+
   callback(null, {
-    origin: ok,
-    credentials: !isNull && !!origin, // no credentials for the null origin
+    origin: allowed,
+    credentials: !!origin && !isNull, // never send credentials to the null origin
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 600,
   });
 };
-app.use(cors(corsOptions));
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors({ origin: corsOrigin, credentials: true }));
+app.use(cors(corsOptions)); // also answers OPTIONS preflight requests before any route runs
 app.use(express.json({ limit: '32kb' }));
+
 app.use('/api/health', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/matches', matchesRoutes);
+
 app.use((_req, res) => res.status(404).json({ error: 'Route not found' }));
 app.use((error, _req, res, _next) => {
   console.error(error);
-  res.status(error.status || 500).json({ error: error.status ? error.message : 'Internal server error' });
+  res
+    .status(error.status || 500)
+    .json({ error: error.status ? error.message : 'Internal server error' });
 });
 
 module.exports = app;
