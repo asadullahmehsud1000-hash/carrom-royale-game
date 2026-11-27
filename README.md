@@ -41,3 +41,18 @@ Connect with `auth: { token }` using the JWT from login/register.
 `area` is the zero-based area index from the current game (0–6). Timed duration is in seconds and must be one of 120, 180, 300, 420, 600, or 900. `playerCount` is 2, 3, or 4; teams require 4. The solo All Shapes/Frames mode is not in online matchmaking.
 
 The server has a copy of the pure `Match`/`World` rules in `src/game/game-core.js`. Keep that core aligned if the local rules change. Online clients send shot direction, power, and striker position; the server checks the turn, simulates the shot, and sends the authoritative board and score back to every player.
+
+## Sign-up with email verification (OTP)
+
+Accounts are only created after the player confirms their email:
+
+1. `POST /api/auth/register` `{ email, username, password }` validates everything, blocks disposable email domains and stores a **pending** sign-up (not an account), then emails a 6-digit code (valid `OTP_TTL_MINUTES`, default 10).
+2. `POST /api/auth/verify` `{ email, code }` checks the code (hashed, single-use, 5 wrong tries) and only then creates the account and returns `{ token, user }`.
+3. `POST /api/auth/resend` `{ email }` sends a new code (cooldown, per-address and global daily caps).
+4. `POST /api/auth/login` `{ username, password }` (per-IP limit plus a per-username lockout after repeated failures).
+
+Rate limits and caps are stored in MongoDB (shared by all serverless instances). Accounts created before this change have no email and can still log in.
+
+Email is sent through `src/services/mailer.js` (nodemailer/SMTP, Gmail app password works). To use another provider, add one entry to `providers` there. Set these in Vercel (Production): `SMTP_USER`, `SMTP_PASS` (Gmail App Password), optionally `MAIL_FROM`; see `.env.example` for the rest. Locally you can set `MAIL_PROVIDER=console` to print codes in the terminal.
+
+Update the disposable-domain list with `npm update disposable-email-domains`.

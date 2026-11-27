@@ -41,6 +41,7 @@ const corsOptions = (req, callback) => {
     credentials: !!origin && !isNull, // never send credentials to the null origin
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: ['Retry-After'],
     maxAge: 600,
   });
 };

@@ -13,7 +13,21 @@ const schema = z.object({
   JWT_SECRET: z.string().min(16).default('local-development-secret-change-me'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   REDIS_URL: z.string().optional(),
-  RECONNECT_GRACE_MS: z.coerce.number().int().positive().default(30000)
+  RECONNECT_GRACE_MS: z.coerce.number().int().positive().default(30000),
+
+  // ---- email verification (OTP) ----
+  // 'smtp' sends through nodemailer (Gmail app password works); 'console' only logs the code (local dev, refused in production).
+  MAIL_PROVIDER: z.enum(['smtp', 'console']).default('smtp'),
+  SMTP_HOST: z.string().default('smtp.gmail.com'),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  MAIL_FROM: z.string().optional(),
+  OTP_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
+  EMAIL_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
+  EMAIL_ADDRESS_DAILY_CAP: z.coerce.number().int().positive().default(5),
+  EMAIL_GLOBAL_DAILY_CAP: z.coerce.number().int().positive().default(300),
+  EXTRA_BLOCKED_EMAIL_DOMAINS: z.string().default('')
 });
 
 const parsed = schema.safeParse(process.env);
