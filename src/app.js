@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 const healthRoutes = require('./routes/health.routes');
 const authRoutes = require('./routes/auth.routes');
 const walletRoutes = require('./routes/wallet.routes');
@@ -36,6 +37,13 @@ app.use(cors(corsOptions)); // also answers OPTIONS preflight requests before an
 app.use(express.json({ limit: '32kb' }));
 
 app.use('/api/health', healthRoutes);
+
+// How many players are connected right now. Only the always-on game server knows this; on Vercel it answers online: null.
+const presenceLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, skip: (req) => req.method === 'OPTIONS' });
+app.get('/api/presence', presenceLimiter, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(req.app.locals.presence ? req.app.locals.presence() : { online: null });
+});
 
 // Open the MongoDB connection on demand (serverless has no startup hook). Preflights and
 // /api/health are answered above/before this, so they never depend on the database.

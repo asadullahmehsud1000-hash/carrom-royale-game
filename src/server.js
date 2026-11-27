@@ -29,9 +29,15 @@ async function start() {
     io.adapter(createAdapter(pubClient, subClient));
   }
 
-  setupSockets(io);
+  const matchmaking = setupSockets(io);
+  app.locals.presence = matchmaking.presence; // read by GET /api/presence
   httpServer.listen(env.PORT, () => console.log(`Carrom Royale backend listening on port ${env.PORT}`));
-  const shutdown = () => httpServer.close(() => process.exit(0));
+  // Redeploy / restart: end running matches and refund their players first (up to 8 s), then stop. A hard crash is handled by the sweeper.
+  const shutdown = async () => {
+    await Promise.race([matchmaking.manager.abortAll('The server is restarting. Your entry fee was refunded.'), new Promise(resolve => setTimeout(resolve, 8000))]);
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

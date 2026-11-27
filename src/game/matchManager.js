@@ -3,6 +3,8 @@ const { Match, DT } = require('./game-core');
 const { validateShot } = require('./shotValidator');
 const matchService = require('../services/match.service');
 const wallet = require('../services/wallet.service');
+const recovery = require('../services/matchRecovery');
+const { playerProfile } = require('../services/profile.service');
 
 const SEATS = { 2: [0, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
 const ICON_COUNT = 30;
@@ -14,6 +16,7 @@ class MatchManager {
     this.matches = new Map();
     this.byUser = new Map();
     this.activeSeats = 0;
+    this.shuttingDown = false;
   }
 
   async create(settings, queuedPlayers, fee, id = randomUUID()) {
@@ -48,6 +51,7 @@ class MatchManager {
       idx: index
       });
     });
+    await Promise.all(players.map(async player => { player.profile = await playerProfile(player.userId); }));
     const match = {
       id,
       room: `match:${id}`,
@@ -69,6 +73,10 @@ class MatchManager {
     for (const player of players) this.byUser.set(player.userId, id);
     try {
       await Promise.all(players.map(player => this.io.in(player.socketId).socketsJoin(match.room)));
+      // Sockets that simulate locally also join a sub-room, so position frames can skip them.
+      const local = players.filter(player => this.isLocalSim(player.socketId));
+      await Promise.all(local.map(player => this.io.in(player.socketId).socketsJoin(match.room + ':local')));
+      match.needFrames = local.length < players.length;
     } catch (error) {
       this.matches.delete(id);
       for (const player of players) this.byUser.delete(player.userId);
@@ -79,6 +87,11 @@ class MatchManager {
     match.timer = settings.mode === 'timed' ? setInterval(() => this.tickTimer(match), 1000) : null;
     this.io.to(match.room).emit('game:started', this.snapshot(match));
     return match;
+  }
+
+  isLocalSim(socketId) {
+    const socket = this.io.sockets.sockets.get(socketId);
+    return Boolean(socket && socket.data.localSim);
   }
 
   findForUser(userId) {
@@ -97,7 +110,7 @@ class MatchManager {
       playerCount: match.playerCount,
       fee: match.fee,
       styles: match.styles,
-      players: match.players.map(player => ({ userId: player.userId, name: player.name, avatar: player.icon, seat: player.seat, score: game.potCount(game.players[player.idx]), connected: Boolean(player.socketId) })),
+      players: match.players.map(player => ({ userId: player.userId, name: player.name, avatar: player.icon, profile: player.profile, seat: player.seat, score: game.potCount(game.players[player.idx]), connected: Boolean(player.socketId) })),
       board: game.world.b.map(body => ({ ...body })),
       scores: game.players.map(player => player.score),
       potted: game.potted.map(pieces => pieces.length),
@@ -141,12 +154,13 @@ class MatchManager {
 
   emitFrame(match) {
     const world = match.game.world;
+    match.lastFrameAt = performance.now();
+    if (!match.needFrames) { match.sentPhysicsEvents = world.ev.length; return; } // everyone simulates locally
     const events = world.ev.slice(match.sentPhysicsEvents).map(event => ({
       t: event.t, v: event.v, k: event.k, p: event.p, id: event.o && event.o.id
     }));
     match.sentPhysicsEvents = world.ev.length;
-    match.lastFrameAt = performance.now();
-    this.io.to(match.room).emit('game:frame', {
+    this.io.to(match.room).except(match.room + ':local').emit('game:frame', {
       matchId: match.id,
       serverTime: Date.now(),
       board: world.b.map(body => ({ id: body.id, x: body.x, y: body.y, vx: body.vx, vy: body.vy, alive: body.alive })),
@@ -205,7 +219,10 @@ class MatchManager {
     for (const timer of match.disconnectTimers.values()) clearTimeout(timer);
     const winner = match.game.winner >= 0 ? match.players.filter(player => match.game.isWinner(match.game.players[player.idx])) : [];
     try {
+      // If a sweeper already refunded this match (its server looked dead), a prize must not be paid on top of the refund.
+      if (!(await recovery.stillActive(match.id))) throw new Error('Match was already refunded after a server interruption');
       const payout = await matchService.saveFinishedMatch(match, winner);
+      await recovery.remove(match.id);
       this.io.to(match.room).emit('game:finished', { ...this.snapshot(match), reason, winnerIds: winner.map(player => player.userId), prizePerWinner: payout.awards, prizePool: payout.pool });
     } catch (error) {
       console.error('Could not save finished match:', error);
@@ -244,6 +261,7 @@ class MatchManager {
     match.disconnectTimers.delete(player.userId);
     player.socketId = socket.id;
     await socket.join(match.room);
+    if (socket.data.localSim) await socket.join(match.room + ':local'); else match.needFrames = true;
     socket.emit('game:reconnected', this.snapshot(match));
     this.io.to(match.room).emit('game:playerReconnected', { userId: player.userId });
     return true;
@@ -258,10 +276,17 @@ class MatchManager {
       try { await wallet.refund(player.userId, match.fee, match.id); } catch (error) { console.error('Entry refund failed:', error); }
       this.byUser.delete(player.userId);
     }
+    await recovery.remove(match.id).catch(error => console.error('Could not clear the active-match record:', error));
     this.io.to(match.room).emit('game:cancelled', { reason });
     this.matches.delete(match.id);
     if (match.activeSeatCounted) { this.activeSeats = Math.max(0, this.activeSeats - match.players.length); match.activeSeatCounted = false; }
-    if (this.onCapacityChange) await this.onCapacityChange();
+    if (this.onCapacityChange && !this.shuttingDown) await this.onCapacityChange();
+  }
+
+  /** Graceful shutdown: end every running match and refund its players now (a hard crash is covered by the sweeper). */
+  async abortAll(reason) {
+    this.shuttingDown = true;
+    await Promise.all([...this.matches.values()].map(match => this.abort(match, reason).catch(error => console.error('Abort failed:', error))));
   }
 }
 

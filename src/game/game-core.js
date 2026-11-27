@@ -9,6 +9,9 @@ const TAU = Math.PI * 2;
 function rng(seed) { return mulberry(seed); }
 function gauss(r) { return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()); }
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+/* Plain sqrt instead of Math.hypot: sqrt is exact IEEE arithmetic, Math.hypot can differ in the last bit between JS engines.
+   The shot physics must give the same result on every phone and on the server, so players can simulate shots locally. */
+const hyp = (a, b) => Math.sqrt(a * a + b * b);
 
 /* ---------- physics world: circles on a 100x100 board, no DOM ---------- */
 class World {
@@ -20,7 +23,7 @@ class World {
     const b = this.b, n = b.length, ev = this.ev;
     for (let i = 0; i < n; i++) {
       const o = b[i]; if (!o.alive) continue;
-      let sp = Math.hypot(o.vx, o.vy);
+      let sp = hyp(o.vx, o.vy);
       if (sp > 0) {
         const ns = sp - (0.55 * sp + 12) * DT;
         if (ns <= 0.3) { o.vx = 0; o.vy = 0; }
@@ -76,12 +79,12 @@ function lineTo(pts) { const a = []; for (let i = 0; i < pts.length - 1; i++) { 
 function bez(p0, p1, p2, p3) { return dense(t => { const u = 1 - t; return [u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0], u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]]; }, 0, 1, 80); }
 /* n points spread evenly along a dense polyline (closed loop or open line) */
 function spread(poly, n, closed) {
-  const cum = [0]; for (let i = 1; i < poly.length; i++) cum.push(cum[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]));
+  const cum = [0]; for (let i = 1; i < poly.length; i++) cum.push(cum[i - 1] + hyp(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]));
   const L = cum[cum.length - 1], out = [], m = closed ? n : n - 1; let j = 1;
   for (let i = 0; i < n; i++) { const d = L * i / (m || 1); while (j < cum.length - 1 && cum[j] < d) j++; const a = poly[j - 1], b = poly[j], seg = cum[j] - cum[j - 1] || 1, t = (d - cum[j - 1]) / seg; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
   return out;
 }
-function polyLen(poly) { let L = 0; for (let i = 1; i < poly.length; i++) L += Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]); return L; }
+function polyLen(poly) { let L = 0; for (let i = 1; i < poly.length; i++) L += hyp(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]); return L; }
 /* strokes: {c: closed poly} | {o: open poly} | {p: [points]} | {r: [cx, cy, radius, count, startAngle]} */
 const SHAPES = {
   heart: { name: 'Heart', size: 26, build: () => [{ c: dense(t => [16 * Math.pow(Math.sin(t), 3) / 17, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17 + .06], 0, TAU, 600) }, { p: [[0, .14]] }] },
@@ -105,8 +108,8 @@ const SHAPES = {
   drop: { name: 'Droplet', size: 26, build: () => [{ c: dense(t => [.72 * Math.sin(t) * Math.sin(t / 2), -Math.cos(t) * .95 + .02], 0, TAU, 600) }, { c: dense(t => [.34 * Math.sin(t) * Math.sin(t / 2), -Math.cos(t) * .45 + .3], 0, TAU, 400) }] },
   moon: {
     name: 'Crescent', size: 27, build: () => {
-      const ci = [.42, -.12], ri = .78, o = dense(t => [Math.cos(t) * .95, Math.sin(t) * .95], 0, TAU, 900).filter(p => Math.hypot(p[0] - ci[0], p[1] - ci[1]) > ri - .01),
-        i = dense(t => [ci[0] + Math.cos(t) * ri, ci[1] + Math.sin(t) * ri], 0, TAU, 900).filter(p => Math.hypot(p[0], p[1]) < .95 - .01);
+      const ci = [.42, -.12], ri = .78, o = dense(t => [Math.cos(t) * .95, Math.sin(t) * .95], 0, TAU, 900).filter(p => hyp(p[0] - ci[0], p[1] - ci[1]) > ri - .01),
+        i = dense(t => [ci[0] + Math.cos(t) * ri, ci[1] + Math.sin(t) * ri], 0, TAU, 900).filter(p => hyp(p[0], p[1]) < .95 - .01);
       return [{ o: o.concat(i.slice().reverse()) }, { p: [[-.2, -.1]] }];
     }
   },
@@ -121,7 +124,7 @@ const SHAPES = {
 /* returns [[x,y]...] in board units for a shape */
 function shapePoints(key) {
   const S = SHAPES[key], size = S.size, pts = [];
-  const add = p => { for (const q of pts) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < SHAPE_GAP * .94) return; pts.push(p); };
+  const add = p => { for (const q of pts) if (hyp(q[0] - p[0], q[1] - p[1]) < SHAPE_GAP * .94) return; pts.push(p); };
   S.build().forEach(st => {
     let a = [];
     if (st.c) { const P = polyLen(st.c.map(p => [p[0] * size, p[1] * size])); a = spread(st.c, Math.max(6, Math.floor(P / SHAPE_GAP)), true); }
@@ -192,7 +195,7 @@ class Match {
   finishByTime() { this.winner = this.pickWinner(); this.over = true; }
   get cur() { return this.players[this.turn]; }
   coins() { return this.world.b.filter(o => o.alive && o.k !== 's'); }
-  isFree(x, y, r) { r = r || R_STR; for (const o of this.world.b) { if (!o.alive || o.k === 's') continue; if (Math.hypot(o.x - x, o.y - y) < o.r + r + 0.05) return false; } return true; }
+  isFree(x, y, r) { r = r || R_STR; for (const o of this.world.b) { if (!o.alive || o.k === 's') continue; if (hyp(o.x - x, o.y - y) < o.r + r + 0.05) return false; } return true; }
   slotFree(seat, s) { const p = strikerPos(seat, s); return this.isFree(p[0], p[1]); }
   nearestFree(seat, s) {
     if (this.slotFree(seat, s)) return s;
@@ -213,12 +216,12 @@ class Match {
       const rad = k === 0 ? 0 : 1.2 * Math.sqrt(k) * 1.5, a = k * 2.399;
       const x = Math.cos(a) * rad, y = Math.sin(a) * rad;
       let ok = true;
-      for (const q of this.world.b) { if (q === o || !q.alive || q.k === 's') continue; if (Math.hypot(q.x - x, q.y - y) < q.r + o.r + 0.05) { ok = false; break; } }
+      for (const q of this.world.b) { if (q === o || !q.alive || q.k === 's') continue; if (hyp(q.x - x, q.y - y) < q.r + o.r + 0.05) { ok = false; break; } }
       if (ok) { o.x = x; o.y = y; o.returned = true; return; }
     }
     o.x = 0; o.y = 0;
   }
-  fire(dx, dy, power) { const l = Math.hypot(dx, dy) || 1, v = clamp(power, 0.05, 1) * VMAX; this.striker.vx = dx / l * v; this.striker.vy = dy / l * v; this.shots++; if (this.frames) this.shotsLeft--; }
+  fire(dx, dy, power) { const l = hyp(dx, dy) || 1, v = clamp(power, 0.05, 1) * VMAX; this.striker.vx = dx / l * v; this.striker.vy = dy / l * v; this.shots++; if (this.frames) this.shotsLeft--; }
 
   /* called when everything has stopped. returns {msgs, again, winner, returned:[bodies], foul} */
   afterRest() {

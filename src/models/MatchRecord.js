@@ -15,5 +15,6 @@ const matchRecordSchema = new mongoose.Schema({
 }, { versionKey: false });
 
 matchRecordSchema.index({ 'players.userId': 1, finishedAt: -1 });
+matchRecordSchema.index({ winnerIds: 1 });
 
 module.exports = mongoose.models.MatchRecord || mongoose.model('MatchRecord', matchRecordSchema);

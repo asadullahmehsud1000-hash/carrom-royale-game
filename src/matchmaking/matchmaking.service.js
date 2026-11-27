@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const Queue = require('./queue');
 const wallet = require('../services/wallet.service');
 const MatchManager = require('../game/matchManager');
+const recovery = require('../services/matchRecovery');
 
 const FEES = [50, 100, 200, 500, 1000, 2500, 5000];
 const MAX_ACTIVE_SEATS = 8;
@@ -109,7 +110,7 @@ class MatchmakingService {
   }
 
   async formMatch(key, settings) {
-    if (this.reserving.has(key)) return;
+    if (this.reserving.has(key) || this.manager.shuttingDown) return;
     if (this.availableSeats() < settings.playerCount) return;
     this.reservedSeats += settings.playerCount;
     const entries = this.queue.take(key, settings.playerCount);
@@ -127,6 +128,8 @@ class MatchmakingService {
         }
         return;
       }
+      // Recorded BEFORE any fee is taken: if this process dies from here on, the sweeper can refund the players.
+      await recovery.register(matchId, entries.map(entry => entry.userId), fee);
       for (const entry of entries) {
         await wallet.debit(entry.userId, fee, matchId);
         debited.push(entry.userId);
@@ -136,6 +139,7 @@ class MatchmakingService {
       for (const userId of debited) {
         try { await wallet.refund(userId, fee, matchId); } catch (refundError) { console.error('Matchmaking refund failed:', refundError); }
       }
+      await recovery.remove(matchId).catch(() => { });
       for (const entry of entries) {
         const playerSocket = this.io.sockets.sockets.get(entry.socketId);
         if (playerSocket) playerSocket.emit('matchmaking:error', { error: error.message || 'Could not start match' });

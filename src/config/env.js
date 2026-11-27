@@ -25,9 +25,13 @@ const schema = z.object({
   MAIL_FROM: z.string().optional(),
   OTP_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
   EMAIL_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
-  EMAIL_ADDRESS_DAILY_CAP: z.coerce.number().int().positive().default(5),
+  EMAIL_ADDRESS_DAILY_CAP: z.coerce.number().int().positive().default(15), // abuse backstop only: a real player never needs this many
   EMAIL_GLOBAL_DAILY_CAP: z.coerce.number().int().positive().default(300),
-  EXTRA_BLOCKED_EMAIL_DOMAINS: z.string().default('')
+  EXTRA_BLOCKED_EMAIL_DOMAINS: z.string().default(''),
+
+  // ---- unfinished-match refunds ----
+  // A running match refreshes its heartbeat every third of this; no heartbeat for this long = its server died, refund the players.
+  ACTIVE_MATCH_STALE_SECONDS: z.coerce.number().int().min(3).default(90)
 });
 
 const parsed = schema.safeParse(process.env);

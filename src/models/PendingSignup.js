@@ -10,6 +10,8 @@ const pendingSignupSchema = new mongoose.Schema({
   codeExpiresAt: { type: Date, required: true },                // OTP validity (OTP_TTL_MINUTES)
   attempts: { type: Number, default: 0 },                       // wrong guesses for the current code
   lastSentAt: { type: Date, required: true },
+  consumedAt: { type: Date, default: null },                    // set when the code was used; kept briefly so a retried request gets the same answer
+  userId: { type: mongoose.Schema.Types.ObjectId, default: null }, // the account this sign-up created
   createdAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true }                     // the whole pending record is deleted after this (TTL index)
 }, { versionKey: false });
