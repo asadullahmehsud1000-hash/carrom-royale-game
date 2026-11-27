@@ -23,6 +23,7 @@ function registerChatHandlers(socket, matchmaking) {
     if (count > MAX_PER_MATCH) return reply({ ok: false, error: 'Chat limit reached for this match' });
 
     lastAt = now;
+    matchmaking.manager.noteActivity(userId);
     match.chatCounts.set(userId, count);
     socket.to(match.room).emit('chat:message', { userId, id: parsed.data.id, at: now }); // to the other players; the sender shows its own
     reply({ ok: true });

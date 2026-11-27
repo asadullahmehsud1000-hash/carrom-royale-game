@@ -311,6 +311,16 @@ class Match {
     this.striker.alive = true; this.placeStriker(this.over ? 0 : this.turn === p.idx ? this.slide : 0);
     return { msgs, again, winner: this.over ? this.winner : -1, over: this.over, returned, foul, next: this.turn, reloaded };
   }
+  /* the player ran out of time: the turn passes to the next player */
+  skipTurn() {
+    if (this.over) return { msgs: [], next: this.turn };
+    const p = this.cur, msgs = [{ t: p.name + ' ran out of time', k: 'bad' }];
+    // a queen that was potted but not covered goes back, exactly like a missed cover shot
+    if (this.queen && this.queen.state === 'pending' && this.queen.by === this.turn && this.queenBody) { this.queen.state = 'board'; this.respawn(this.queenBody); msgs.push({ t: 'Queen not covered - back to the centre', k: 'bad' }); }
+    this.turn = (this.turn + 1) % this.n;
+    this.striker.alive = true; this.placeStriker(0);
+    return { msgs, next: this.turn };
+  }
   /* shown on the player card */
   potCount(p) { return this.scoreMode ? this.teamTotal(p) : this.potted[p.col].length; }
   isWinner(p) { if (this.winner < 0) return false; const w = this.players[this.winner]; return this.scoreMode && !this.team ? w === p : w.col === p.col; }

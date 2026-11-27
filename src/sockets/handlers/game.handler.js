@@ -21,8 +21,12 @@ function registerGameHandlers(socket, matchmaking) {
     const current = match.players[match.game.cur.idx];
     if (!current || current.userId !== userId) return; // only the player whose turn it is
     lastAimAt = now;
+    matchmaking.manager.noteActivity(userId); // somebody is moving their striker: the idle warning (if any) is over
     socket.to(match.room).volatile.emit('game:aim', { userId, ...parsed.data });
   });
+
+  // "I'm still here": cancels the idle warning
+  socket.on('game:here', () => { matchmaking.manager.noteActivity(socket.data.user.id); });
 
   socket.on('presence:ping', (_sent, acknowledge) => { if (typeof acknowledge === 'function') acknowledge(); }); // lets the game measure its connection
 

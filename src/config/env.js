@@ -31,7 +31,15 @@ const schema = z.object({
 
   // ---- unfinished-match refunds ----
   // A running match refreshes its heartbeat every third of this; no heartbeat for this long = its server died, refund the players.
-  ACTIVE_MATCH_STALE_SECONDS: z.coerce.number().int().min(3).default(90)
+  ACTIVE_MATCH_STALE_SECONDS: z.coerce.number().int().min(3).default(90),
+
+  // ---- online capacity and turn rules ----
+  ONLINE_MAX_SEATS: z.coerce.number().int().min(2).default(8),            // players that can be in running matches at once (free tier CPU is small)
+  TURN_SECONDS: z.coerce.number().min(1).default(60),                      // time to play one turn
+  FIRST_TURN_EXTRA_SECONDS: z.coerce.number().min(0).default(5),           // extra time on the very first turn (screen change)
+  IDLE_WARNING_SECONDS: z.coerce.number().min(1).default(10),              // everyone timed out in a row: warning countdown before the match is ended
+  MISSED_TURNS_FORFEIT: z.coerce.number().int().min(2).default(3),         // consecutive missed turns after which a player forfeits
+  LOBBY_OFFER_SECONDS: z.coerce.number().min(1).default(15)                // how long a free seat is held for a player who is playing offline meanwhile
 });
 
 const parsed = schema.safeParse(process.env);

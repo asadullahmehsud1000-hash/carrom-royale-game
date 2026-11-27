@@ -56,3 +56,14 @@ Rate limits and caps are stored in MongoDB (shared by all serverless instances).
 Email is sent through `src/services/mailer.js` (nodemailer/SMTP, Gmail app password works). To use another provider, add one entry to `providers` there. Set these in Vercel (Production): `SMTP_USER`, `SMTP_PASS` (Gmail App Password), optionally `MAIL_FROM`; see `.env.example` for the rest. Locally you can set `MAIL_PROVIDER=console` to print codes in the terminal.
 
 Update the disposable-domain list with `npm update disposable-email-domains`.
+
+## Seats, waiting line and turn rules
+
+- Only `ONLINE_MAX_SEATS` (default 8) players can be in running matches at once. Everybody else waits in ONE first-come-first-served line. A player who has just finished and asks again goes to the back. A group is started when enough players with the same settings wait and enough seats are free; a group that has enough players but is waiting for seats is never overtaken.
+- While waiting, a player can play a practice game offline (no coins). When a seat opens they get an invitation (`LOBBY_OFFER_SECONDS`); players sitting on the waiting screen are moved into the match directly.
+- Every turn lasts `TURN_SECONDS` (60). When it runs out the turn passes to the next player. A player who misses `MISSED_TURNS_FORFEIT` turns in a row loses. If every player lets a turn run out in a row, everyone gets an "are you still there?" warning (`IDLE_WARNING_SECONDS`); if nobody reacts the match ends and the entry fees are refunded.
+- A player who disconnects has `RECONNECT_GRACE_MS` to come back, then forfeits; if nobody is connected any more the match is cancelled and refunded.
+
+## Forgot password
+
+`POST /api/auth/forgot { email }` sends a 6-digit code (same answer whether or not the address has an account). `POST /api/auth/reset { email, code, password }` sets the new password, logs the player in, and invalidates every older login session (token version). Accounts created before email verification existed have no email on file and cannot use this.

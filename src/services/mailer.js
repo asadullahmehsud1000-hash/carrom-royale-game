@@ -58,4 +58,18 @@ function verificationEmail(code) {
   return { subject: `Your Carrom Royale code: ${code}`, text, html };
 }
 
-module.exports = { sendMail, verificationEmail };
+function passwordResetEmail(code) {
+  const minutes = env.OTP_TTL_MINUTES;
+  const text = `Your Carrom Royale password reset code is ${code}.
+
+It expires in ${minutes} minutes. If you did not ask to reset your password, ignore this email: your password has not changed.`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:420px;margin:auto;padding:24px;color:#10204a">
+  <h2 style="margin:0 0 12px">Carrom Royale</h2>
+  <p>Use this code to reset your password:</p>
+  <p style="font-size:34px;letter-spacing:8px;font-weight:700;margin:16px 0">${code}</p>
+  <p>It expires in ${minutes} minutes.</p>
+  <p style="color:#6a7490;font-size:13px">If you did not ask to reset your password, ignore this email: your password has not changed.</p></div>`;
+  return { subject: `Your Carrom Royale password reset code: ${code}`, text, html };
+}
+
+module.exports = { sendMail, verificationEmail, passwordResetEmail };

@@ -5,6 +5,10 @@ const matchService = require('../services/match.service');
 const wallet = require('../services/wallet.service');
 const recovery = require('../services/matchRecovery');
 const { playerProfile } = require('../services/profile.service');
+const env = require('../config/env');
+
+const TURN_MS = () => env.TURN_SECONDS * 1000;
+const IDLE_MESSAGE = 'The match was ended because nobody was playing. Entry fees were refunded.';
 
 const SEATS = { 2: [0, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
 const ICON_COUNT = 30;
@@ -17,6 +21,9 @@ class MatchManager {
     this.byUser = new Map();
     this.activeSeats = 0;
     this.shuttingDown = false;
+    // One shared ticker enforces the turn timer of every running match.
+    this.turnTicker = setInterval(() => this.tickTurns().catch(error => console.error('Turn timer failed:', error)), 1000);
+    this.turnTicker.unref();
   }
 
   async create(settings, queuedPlayers, fee, id = randomUUID()) {
@@ -67,6 +74,10 @@ class MatchManager {
       busy: false,
       finished: false,
       disconnectTimers: new Map(),
+      turnDeadline: Date.now() + (env.TURN_SECONDS + env.FIRST_TURN_EXTRA_SECONDS) * 1000, // when the current turn runs out (server clock)
+      missed: new Map(),        // userId -> consecutive turns that ran out
+      idleStreak: 0,            // turns that ran out in a row, whoever's they were, with no shot in between
+      idleWarningUntil: 0,      // > 0 while the "is anybody there?" countdown runs
       game: new Match({ mode: settings.mode, team: settings.team, time: settings.time, players, seed })
     };
     this.matches.set(id, match);
@@ -128,7 +139,11 @@ class MatchManager {
       shotsLeft: game.frames ? game.shotsLeft : null,
       moving: match.busy,
       over: game.over,
-      winner: game.winner
+      winner: game.winner,
+      turnDeadline: match.turnDeadline,
+      turnMs: TURN_MS(),
+      serverNow: Date.now(),
+      idleWarningUntil: match.idleWarningUntil || 0
     };
   }
 
@@ -140,6 +155,7 @@ class MatchManager {
     const currentPlayer = match.players[match.game.cur.idx];
     if (!currentPlayer || currentPlayer.socketId !== socketId) return { ok: false, error: 'This connection is no longer active for your player' };
     match.busy = true;
+    this.noteShot(match, String(userId));
     const shot = validation.shot;
     match.game.placeStriker(shot.slide);
     match.game.fire(shot.dx, shot.dy, shot.power);
@@ -187,6 +203,7 @@ class MatchManager {
       this.emitFrame(match);
       const result = match.game.afterRest();
       match.busy = false;
+      match.turnDeadline = Date.now() + TURN_MS(); // a fresh turn (or an extra turn) starts now
       if (!match.game.over && match.game.timed && match.game.timeLeft <= 0) match.game.finishByTime();
       this.io.to(match.room).emit('game:state', { ...this.snapshot(match), messages: result.msgs, foul: result.foul });
       if (match.game.over) await this.finish(match, match.game.timed && match.game.timeLeft <= 0 ? 'time' : 'rules');
@@ -243,6 +260,7 @@ class MatchManager {
     this.io.to(match.room).emit('game:playerDisconnected', { userId: player.userId, reconnectGraceMs: this.reconnectGraceMs });
     const timer = setTimeout(async () => {
       if (match.finished || player.socketId) return;
+      if (match.players.every(item => !item.socketId)) { await this.abort(match, IDLE_MESSAGE); return; }
       const winner = match.players.find(item => item.userId !== player.userId);
       match.game.winner = winner ? winner.idx : -1;
       match.game.over = true;
@@ -271,6 +289,7 @@ class MatchManager {
     if (match.finished) return;
     match.finished = true;
     clearInterval(match.timer);
+    clearInterval(match.simulationTimer);
     for (const timer of match.disconnectTimers.values()) clearTimeout(timer);
     for (const player of match.players) {
       try { await wallet.refund(player.userId, match.fee, match.id); } catch (error) { console.error('Entry refund failed:', error); }
@@ -281,6 +300,70 @@ class MatchManager {
     this.matches.delete(match.id);
     if (match.activeSeatCounted) { this.activeSeats = Math.max(0, this.activeSeats - match.players.length); match.activeSeatCounted = false; }
     if (this.onCapacityChange && !this.shuttingDown) await this.onCapacityChange();
+  }
+
+  /* ---------- turn timer, idle warning, forfeits ---------- */
+
+  async tickTurns() {
+    const now = Date.now();
+    for (const match of [...this.matches.values()]) {
+      if (match.finished || match.game.over || match.busy) continue; // the clock is paused while a shot is rolling
+      if (match.idleWarningUntil) {
+        if (now >= match.idleWarningUntil) await this.abort(match, IDLE_MESSAGE); // nobody reacted: end it, refund everyone
+        continue;
+      }
+      if (now >= match.turnDeadline) await this.timeoutTurn(match);
+    }
+  }
+
+  /** The player on turn did not play in time: the turn passes on. */
+  async timeoutTurn(match) {
+    const player = match.players[match.game.cur.idx];
+    const missed = (match.missed.get(player.userId) || 0) + 1;
+    match.missed.set(player.userId, missed);
+    match.idleStreak += 1;
+    const result = match.game.skipTurn();
+    match.turnDeadline = Date.now() + TURN_MS();
+    this.io.to(match.room).emit('game:state', { ...this.snapshot(match), messages: result.msgs, foul: false });
+    console.warn(JSON.stringify({ turn: 'timeout', matchId: match.id, missed, idleStreak: match.idleStreak }));
+    if (missed >= env.MISSED_TURNS_FORFEIT) { await this.forfeit(match, player, 'missed-turns'); return; } // one player keeps not playing while the others do
+    if (match.idleStreak >= match.players.length) this.startIdleWarning(match); // everybody timed out in a row: has everyone left?
+  }
+
+  async forfeit(match, player, reason) {
+    if (match.finished) return;
+    const winner = match.players.find(item => item.userId !== player.userId);
+    match.game.winner = winner ? winner.idx : -1;
+    match.game.over = true;
+    await this.finish(match, reason);
+  }
+
+  startIdleWarning(match) {
+    match.idleWarningUntil = Date.now() + env.IDLE_WARNING_SECONDS * 1000;
+    this.io.to(match.room).emit('game:idleWarning', { until: match.idleWarningUntil, serverNow: Date.now(), seconds: env.IDLE_WARNING_SECONDS });
+  }
+
+  /** Somebody did something (tap, aim, chat, shot): cancel the warning and start the turn clock afresh. */
+  clearIdleWarning(match) {
+    if (!match.idleWarningUntil) return false;
+    match.idleWarningUntil = 0;
+    match.idleStreak = 0;
+    match.turnDeadline = Date.now() + TURN_MS();
+    this.io.to(match.room).emit('game:idleCleared', {});
+    this.io.to(match.room).emit('game:state', { ...this.snapshot(match), messages: [], foul: false });
+    return true;
+  }
+
+  noteActivity(userId) {
+    const match = this.findForUser(String(userId));
+    if (match && !match.finished) this.clearIdleWarning(match);
+  }
+
+  /** A real shot: the shooter is clearly there, and the idle counters start over. */
+  noteShot(match, userId) {
+    match.missed.set(userId, 0);
+    match.idleStreak = 0;
+    this.clearIdleWarning(match);
   }
 
   /** Graceful shutdown: end every running match and refund its players now (a hard crash is covered by the sweeper). */

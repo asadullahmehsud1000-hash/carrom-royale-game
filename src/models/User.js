@@ -9,6 +9,7 @@ const userSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true, select: false },
   coins: { type: Number, default: 5000, min: 0 },
   avatar: { type: Number, default: 0, min: 0 },
+  tokenVersion: { type: Number, default: 0 }, // login tokens carry this number; a password reset raises it, which logs out every older session
   createdAt: { type: Date, default: Date.now }
 }, { versionKey: false });
 

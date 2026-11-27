@@ -41,6 +41,8 @@ module.exports = {
   loginIp: limiter('login', { limit: 15, what: 'login attempts' }),
   verifyIp: limiter('verify', { limit: 15, what: 'code attempts' }),
   resendIp: limiter('resend', { limit: 5, what: 'code requests' }),
+  forgotIp: limiter('forgot', { limit: 5, what: 'password reset requests' }),
+  resetIp: limiter('reset', { limit: 15, what: 'reset attempts' }),
   DAY: 24 * 60 * MINUTE,
   WINDOW_MS
 };

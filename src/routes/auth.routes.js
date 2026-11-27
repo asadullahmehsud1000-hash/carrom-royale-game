@@ -4,13 +4,14 @@ const jwt = require('jsonwebtoken');
 const { z } = require('zod');
 const User = require('../models/User');
 const PendingSignup = require('../models/PendingSignup');
+const PasswordReset = require('../models/PasswordReset');
 const WalletTransaction = require('../models/WalletTransaction');
 const { validate } = require('../middleware/validate');
 const { authenticate } = require('../middleware/authenticate');
-const { registerIp, loginIp, verifyIp, resendIp, DAY } = require('../middleware/rateLimits');
+const { registerIp, loginIp, verifyIp, resendIp, forgotIp, resetIp, DAY } = require('../middleware/rateLimits');
 const { hit, clear, decrement, secondsUntil } = require('../services/rateStore');
 const { generateCode, hashCode, codeMatches } = require('../services/otp');
-const { sendMail, verificationEmail } = require('../services/mailer');
+const { sendMail, verificationEmail, passwordResetEmail } = require('../services/mailer');
 const { abuseLog } = require('../services/abuseLog');
 const { normalizeEmail, isDisposableDomain, maskEmail } = require('../utils/email');
 const env = require('../config/env');
@@ -45,11 +46,13 @@ const newPasswordSchema = z.string().min(12, 'Use at least 12 characters')
 const registerSchema = z.object({ email: emailSchema, username: usernameSchema, password: newPasswordSchema }).strict();
 const verifySchema = z.object({ email: emailSchema, code: codeSchema }).strict();
 const resendSchema = z.object({ email: emailSchema }).strict();
+const forgotSchema = z.object({ email: emailSchema }).strict();
+const resetSchema = z.object({ email: emailSchema, code: codeSchema, password: newPasswordSchema }).strict();
 const loginSchema = z.object({ username: usernameSchema, password: z.string().min(8).max(100) }).strict();
 
 /* ---------- helpers ---------- */
 function issueToken(user) {
-  return jwt.sign({ sub: user.id }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN });
+  return jwt.sign({ sub: user.id, v: user.tokenVersion || 0 }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN });
 }
 
 const publicUser = (user) => ({ id: user.id, username: user.username, coins: user.coins, avatar: user.avatar });
@@ -284,6 +287,104 @@ router.post('/resend', resendIp, validate(resendSchema), async (req, res, next) 
 
     if (!(await sendCode(res, pending.email, emailNormalized, code))) return undefined;
     res.json(verificationStarted(pending.email));
+  } catch (error) { next(error); }
+});
+
+/* ---------- forgot password: a code by email, then a new password ---------- */
+
+/** What the client needs to show the reset screen. Identical whether or not an account exists for the address. */
+function resetStarted(email) {
+  return { status: 'reset_required', email: maskEmail(email), expiresInSeconds: env.OTP_TTL_MINUTES * 60, resendAfterSeconds: env.EMAIL_RESEND_COOLDOWN_SECONDS };
+}
+
+router.post('/forgot', forgotIp, validate(forgotSchema), async (req, res, next) => {
+  try {
+    const { email } = req.body;
+    const emailNormalized = normalizeEmail(email);
+
+    // One request per cooldown per address, counted for every address (known or not) so the answer reveals nothing.
+    const slotKey = `reset:slot:${emailNormalized}`;
+    const slot = await hit(slotKey, env.EMAIL_RESEND_COOLDOWN_SECONDS * 1000);
+    if (slot.count > 1) {
+      const wait = secondsUntil(slot.resetAt);
+      return tooSoon(res, wait, `A code was just requested. Please wait ${wait} seconds before asking again.`, { cooldown: true });
+    }
+
+    const user = await User.findOne({ emailNormalized, emailVerified: true }).select('email');
+    if (!user) return res.json(resetStarted(email)); // same answer, nothing is sent
+
+    const cap = await reserveEmailSend(user.email, emailNormalized);
+    if (cap) { await clear(slotKey); return capResponse(res, cap); }
+
+    const code = generateCode();
+    await PasswordReset.findOneAndUpdate({ emailNormalized }, {
+      $set: { userId: user._id, email: user.email, consumedAt: null, ...newCodeFields(emailNormalized, code) },
+      $setOnInsert: { createdAt: new Date() }
+    }, { upsert: true });
+
+    try {
+      await sendMail({ to: user.email, ...passwordResetEmail(code) });
+    } catch (error) {
+      console.error('Password reset email failed:', { name: error.name, code: error.code, message: error.message, mailbox: maskEmail(user.email) });
+      await clear(slotKey);
+      await releaseEmailSend(emailNormalized);
+      return res.status(503).json({ error: 'We could not send the email. Please try again in a moment.' });
+    }
+    res.json(resetStarted(user.email));
+  } catch (error) { next(error); }
+});
+
+router.post('/reset', resetIp, validate(resetSchema), async (req, res, next) => {
+  try {
+    const { email, code, password } = req.body;
+    const emailNormalized = normalizeEmail(email);
+    const bad = (status, error, kind) => res.status(status).json({ error, code: kind });
+
+    // Spend one guess atomically (same rule as the sign-up code): at most OTP_MAX_ATTEMPTS are ever evaluated.
+    const pending = await PasswordReset.findOneAndUpdate(
+      { emailNormalized, attempts: { $lt: OTP_MAX_ATTEMPTS } },
+      { $inc: { attempts: 1 } },
+      { returnDocument: 'before' }
+    ).select('+codeHash');
+    if (!pending) {
+      if (await PasswordReset.exists({ emailNormalized })) return bad(400, 'Too many wrong codes. Ask for a new code.', 'locked');
+      return bad(400, 'That code is invalid or has expired. Ask for a new one.', 'invalid');
+    }
+
+    if (!codeMatches(emailNormalized, code, pending.codeHash)) {
+      const left = OTP_MAX_ATTEMPTS - (pending.attempts + 1);
+      abuseLog('reset_otp_failed', { mailbox: maskEmail(pending.email), attemptsLeft: left, ip: req.ip });
+      return left > 0
+        ? bad(400, `Incorrect code. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 'incorrect')
+        : bad(400, 'Too many wrong codes. Ask for a new code.', 'locked');
+    }
+
+    const now = Date.now();
+    if (pending.consumedAt) {
+      // Already used by this same request moments ago (lost reply, double tap): answer the same way, change nothing.
+      if (now - pending.consumedAt.getTime() > VERIFY_GRACE_MS) return bad(400, 'That code was already used. Please log in with your new password.', 'used');
+    } else if (pending.codeExpiresAt.getTime() <= now) {
+      return bad(400, 'This code has expired. Ask for a new one.', 'expired');
+    }
+
+    const user = await User.findById(pending.userId);
+    if (!user) return bad(400, 'That code is invalid or has expired. Ask for a new one.', 'invalid');
+
+    if (!pending.consumedAt) {
+      const passwordHash = await bcrypt.hash(password, 12);
+      // Claim the code atomically: if two requests carry the same code, exactly one changes the password.
+      const claimed = await PasswordReset.findOneAndUpdate(
+        { _id: pending._id, consumedAt: null },
+        { $set: { consumedAt: new Date(now), expiresAt: new Date(now + VERIFY_GRACE_MS) } }
+      );
+      if (claimed) {
+        await User.updateOne({ _id: user._id }, { $set: { passwordHash }, $inc: { tokenVersion: 1 } }); // every older login session stops working
+        await clear(`login:user:${user.username}`); // a locked-out account becomes usable again
+        abuseLog('password_reset', { mailbox: maskEmail(pending.email) });
+      }
+    }
+    const current = await User.findById(user._id); // fresh copy: carries the raised token version
+    res.json({ token: issueToken(current), user: publicUser(current) });
   } catch (error) { next(error); }
 });
 
