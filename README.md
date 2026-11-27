@@ -8,6 +8,8 @@
 4. Serve the game with Live Server at `http://127.0.0.1:5500/index.html`. The URL is set in `index.html`; CORS in `.env` allows both `127.0.0.1` and `localhost` on port `5500`.
 5. Choose a mode and area, open **Online**, and select the desired total player count. Create an account or sign in. New passwords must be at least 12 characters and include an uppercase letter, a lowercase letter, a number, and a symbol. Existing accounts can still sign in with their current password.
 
+For a sandboxed Astrocade `srcdoc` page that reports `Origin: null`, set `ALLOW_NULL_ORIGIN=true` in the Vercel backend project's Production environment and redeploy. This is a temporary testing exception because multiple unrelated opaque-origin pages also send `null`; set it back to `false` for normal deployments.
+
 For a 2-player local check, open the game in a second browser profile and sign in with a second account. Three- and four-player queues need that many accounts. **VS Bots** and **Offline** continue to use the local game. Online matches skip style selection; the server picks one board, striker, and piece palette for the whole lobby. Each player sees their own baseline at the bottom of the rotated board view.
 
 The server limits active games to eight occupied player seats. Extra users remain in the FIFO queue; when at least two seats are open, the queue screen offers a switch to a two-player search. Queue entries and live match state currently live in process memory, while completed match history and wallet records are saved to MongoDB. Run one backend process for this implementation. The Socket.IO Redis adapter distributes socket events, but does not by itself share queue, seat-counter, or authoritative game state across processes.
