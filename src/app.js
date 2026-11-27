@@ -6,8 +6,12 @@ const authRoutes = require('./routes/auth.routes');
 const walletRoutes = require('./routes/wallet.routes');
 const matchesRoutes = require('./routes/matches.routes');
 const env = require('./config/env');
+const { connectDatabase } = require('./config/database');
 
 const app = express();
+
+// Behind Vercel's proxy: use the real client IP (needed by the auth rate limiter).
+app.set('trust proxy', 1);
 
 const allowedOrigins = (env.CLIENT_ORIGIN || '')
   .split(',')
@@ -15,7 +19,11 @@ const allowedOrigins = (env.CLIENT_ORIGIN || '')
   .filter(Boolean);
 
 // The game runs in a sandboxed Astrocade iframe, so its requests arrive with Origin: "null".
-const allowNullOrigin = String(env.ALLOW_NULL_ORIGIN).toLowerCase() === 'true';
+// env.js sets this to true only when ALLOW_NULL_ORIGIN is exactly the string "true".
+const allowNullOrigin = env.ALLOW_NULL_ORIGIN === true;
+if (process.env.ALLOW_NULL_ORIGIN && !allowNullOrigin && process.env.ALLOW_NULL_ORIGIN !== 'false') {
+  console.warn('[CORS] ALLOW_NULL_ORIGIN is set but is not exactly "true"; the null origin stays blocked.');
+}
 
 const corsOptions = (req, callback) => {
   const origin = req.header('Origin');
@@ -42,6 +50,20 @@ app.use(cors(corsOptions)); // also answers OPTIONS preflight requests before an
 app.use(express.json({ limit: '32kb' }));
 
 app.use('/api/health', healthRoutes);
+
+// Open the MongoDB connection on demand (serverless has no startup hook). Preflights and
+// /api/health are answered above/before this, so they never depend on the database.
+app.use('/api', async (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  try {
+    await connectDatabase();
+    next();
+  } catch (error) {
+    console.error('MongoDB connection failed:', { name: error.name, message: error.message, code: error.code });
+    res.status(503).json({ error: 'Database unavailable' });
+  }
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/matches', matchesRoutes);

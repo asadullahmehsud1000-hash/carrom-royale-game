@@ -7,7 +7,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   CLIENT_ORIGIN: z.string().default('http://127.0.0.1:5500,http://localhost:5500'),
-  ALLOW_NULL_ORIGIN: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  // Only the exact string "true" enables it; anything else ("false", "TRUE", "", unset) is false.
+  ALLOW_NULL_ORIGIN: z.string().optional().transform(value => value === 'true'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/carrom_royale'),
   JWT_SECRET: z.string().min(16).default('local-development-secret-change-me'),
   JWT_EXPIRES_IN: z.string().default('7d'),

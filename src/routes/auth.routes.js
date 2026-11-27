@@ -7,6 +7,19 @@ const WalletTransaction = require('../models/WalletTransaction');
 const { validate } = require('../middleware/validate');
 const { authenticate } = require('../middleware/authenticate');
 const env = require('../config/env');
+const { rateLimit } = require('express-rate-limit');
+
+// Brute-force / abuse protection. The null origin is open to any sandboxed page, so limit per IP.
+// Preflights are skipped so they don't eat the budget. NOTE: the default in-memory store is
+// per serverless instance, so this is best-effort; use a shared store (Redis) for hard limits.
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: (req) => req.method === 'OPTIONS',
+  message: { error: 'Too many attempts. Please try again in a minute.' }
+});
 
 const usernameSchema = z.string().trim().min(3).max(20).regex(/^[a-zA-Z0-9_]+$/);
 const loginCredentials = z.object({
@@ -27,7 +40,7 @@ function issueToken(user) {
   return jwt.sign({ sub: user.id }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN });
 }
 
-router.post('/register', validate(registerCredentials), async (req, res, next) => {
+router.post('/register', authLimiter, validate(registerCredentials), async (req, res, next) => {
   try {
     const username = req.body.username.toLowerCase();
     const passwordHash = await bcrypt.hash(req.body.password, 12);
@@ -40,7 +53,7 @@ router.post('/register', validate(registerCredentials), async (req, res, next) =
   }
 });
 
-router.post('/login', validate(loginCredentials), async (req, res, next) => {
+router.post('/login', authLimiter, validate(loginCredentials), async (req, res, next) => {
   try {
     const user = await User.findOne({ username: req.body.username.toLowerCase() }).select('+passwordHash');
     if (!user || !(await bcrypt.compare(req.body.password, user.passwordHash))) {
