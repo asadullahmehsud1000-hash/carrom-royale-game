@@ -5,34 +5,19 @@ const healthRoutes = require('./routes/health.routes');
 const authRoutes = require('./routes/auth.routes');
 const walletRoutes = require('./routes/wallet.routes');
 const matchesRoutes = require('./routes/matches.routes');
-const env = require('./config/env');
 const { connectDatabase } = require('./config/database');
+const { isOriginAllowed } = require('./config/origins');
 
 const app = express();
 
 // Behind Vercel's proxy: use the real client IP (needed by the auth rate limiter).
 app.set('trust proxy', 1);
 
-const allowedOrigins = (env.CLIENT_ORIGIN || '')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-
-// The game runs in a sandboxed Astrocade iframe, so its requests arrive with Origin: "null".
-// env.js sets this to true only when ALLOW_NULL_ORIGIN is exactly the string "true".
-const allowNullOrigin = env.ALLOW_NULL_ORIGIN === true;
-if (process.env.ALLOW_NULL_ORIGIN && !allowNullOrigin && process.env.ALLOW_NULL_ORIGIN !== 'false') {
-  console.warn('[CORS] ALLOW_NULL_ORIGIN is set but is not exactly "true"; the null origin stays blocked.');
-}
-
+// The game runs in a sandboxed Astrocade iframe, so its requests arrive with Origin: "null" (see config/origins.js).
 const corsOptions = (req, callback) => {
   const origin = req.header('Origin');
   const isNull = origin === 'null';
-
-  let allowed;
-  if (!origin) allowed = true; // curl, server-to-server, same-origin
-  else if (isNull) allowed = allowNullOrigin;
-  else allowed = allowedOrigins.includes(origin);
+  const allowed = isOriginAllowed(origin);
 
   if (!allowed) console.warn('[CORS] Blocked origin:', origin);
 

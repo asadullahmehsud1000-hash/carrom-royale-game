@@ -2,14 +2,21 @@ const http = require('node:http');
 const { Server } = require('socket.io');
 const app = require('./app');
 const env = require('./config/env');
+const { isOriginAllowed } = require('./config/origins');
 const { connectDatabase } = require('./config/database');
 const { setupSockets } = require('./sockets');
 
 async function start() {
   await connectDatabase();
   const httpServer = http.createServer(app);
-  const origins = env.CLIENT_ORIGIN.split(',').map(origin => origin.trim());
-  const io = new Server(httpServer, { cors: { origin: origins, credentials: true } });
+  // Same origin rules as the REST API (CLIENT_ORIGIN, and "null" only when ALLOW_NULL_ORIGIN=true).
+  // The socket login token travels in the connection payload, not in cookies, so credentials are not needed.
+  const io = new Server(httpServer, {
+    cors: {
+      origin: (origin, callback) => callback(null, isOriginAllowed(origin)),
+      methods: ['GET', 'POST']
+    }
+  });
 
   if (env.REDIS_URL) {
     const { createClient } = require('redis');

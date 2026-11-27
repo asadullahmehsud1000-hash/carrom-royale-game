@@ -1,0 +1,24 @@
+# Render Blueprint for the real-time game server (Socket.IO needs a process that stays running, which Vercel functions cannot do).
+# Sign-up / login / OTP email stay on Vercel; the game only uses this service for live matches (CR_SOCKET_URL in the game).
+services:
+  - type: web
+    name: carrom-royale-realtime
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: NODE_ENV
+        value: production
+      # Secrets and per-environment values: enter them in the Render dashboard (they are not stored in this file).
+      - key: MONGODB_URI        # same Atlas database as Vercel
+        sync: false
+      - key: JWT_SECRET         # MUST be identical to the Vercel value, or login tokens from Vercel are rejected here
+        sync: false
+      - key: CLIENT_ORIGIN      # same list as Vercel, e.g. https://www.astrocade.com,http://127.0.0.1:5500
+        sync: false
+      - key: ALLOW_NULL_ORIGIN  # exactly "true" while the game is hosted in a sandboxed Astrocade iframe
+        sync: false
