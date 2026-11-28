@@ -2,6 +2,7 @@ const { authenticateSocket } = require('./authenticatedSocket');
 const { registerMatchmakingHandlers } = require('./handlers/matchmaking.handler');
 const { registerGameHandlers } = require('./handlers/game.handler');
 const { registerChatHandlers } = require('./handlers/chat.handler');
+const { registerVoiceHandlers } = require('./handlers/voice.handler');
 const { registerFriendsHandlers } = require('./handlers/friends.handler');
 const FriendsService = require('../friends/friends.service');
 const MatchmakingService = require('../matchmaking/matchmaking.service');
@@ -21,6 +22,7 @@ function setupSockets(io) {
     registerMatchmakingHandlers(socket, matchmaking);
     registerGameHandlers(socket, matchmaking);
     registerChatHandlers(socket, matchmaking);
+    registerVoiceHandlers(socket, matchmaking);
     registerFriendsHandlers(socket, friends);
     socket.on('disconnect', () => { friends.disconnect(socket); matchmaking.disconnect(socket); });
   });
