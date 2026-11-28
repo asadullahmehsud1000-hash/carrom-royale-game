@@ -195,6 +195,33 @@ class MatchmakingService {
     });
   }
 
+  /**
+   * A friendly match between two players who invited each other: 2 players, Carrom, NO coins at stake.
+   * They leave the public line (if they were in it) and take two seats like any other match.
+   */
+  async startFriendly(socketA, socketB) {
+    if (this.manager.shuttingDown) return { ok: false, error: 'The server is restarting. Please try again in a moment.' };
+    const users = [socketA, socketB].map(socket => ({ id: String(socket.data.user.id), username: socket.data.user.username, avatar: socket.data.user.avatar, socketId: socket.id }));
+    if (users.some(user => this.manager.findForUser(user.id))) return { ok: false, error: 'One of you is already in a match.' };
+    if (this.availableSeats() < 2) return { ok: false, error: 'All online seats are in use right now. Try again in a few minutes.' };
+    const settings = { mode: 'carrom', playerCount: 2, team: false, area: 0, friendly: true };
+    const entries = users.map(user => ({ userId: user.id, username: user.username, avatar: user.avatar, socketId: user.socketId, settings, queuedAt: Date.now(), parked: false }));
+    users.forEach(user => this.cancel(user.id));
+    const matchId = randomUUID();
+    this.reservedSeats += 2;
+    try {
+      await recovery.register(matchId, users.map(user => user.id), 0);
+      await this.manager.create(settings, entries, 0, matchId);
+      return { ok: true };
+    } catch (error) {
+      await recovery.remove(matchId).catch(() => { });
+      return { ok: false, error: error.message || 'Could not start the match.' };
+    } finally {
+      this.reservedSeats = Math.max(0, this.reservedSeats - 2);
+      this.emitProgress();
+    }
+  }
+
   async formMatch(key, settings) {
     const need = settings.playerCount;
     const entries = this.queue.take(key, need);

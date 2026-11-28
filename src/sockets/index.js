@@ -2,12 +2,15 @@ const { authenticateSocket } = require('./authenticatedSocket');
 const { registerMatchmakingHandlers } = require('./handlers/matchmaking.handler');
 const { registerGameHandlers } = require('./handlers/game.handler');
 const { registerChatHandlers } = require('./handlers/chat.handler');
+const { registerFriendsHandlers } = require('./handlers/friends.handler');
+const FriendsService = require('../friends/friends.service');
 const MatchmakingService = require('../matchmaking/matchmaking.service');
 const env = require('../config/env');
 const recovery = require('../services/matchRecovery');
 
 function setupSockets(io) {
   const matchmaking = new MatchmakingService(io, env.RECONNECT_GRACE_MS);
+  const friends = new FriendsService(io, matchmaking);
   io.use(authenticateSocket);
   recovery.start(matchmaking.manager); // refunds players of matches whose server died, now and every ~30 s
   io.on('connection', async socket => {
@@ -18,7 +21,8 @@ function setupSockets(io) {
     registerMatchmakingHandlers(socket, matchmaking);
     registerGameHandlers(socket, matchmaking);
     registerChatHandlers(socket, matchmaking);
-    socket.on('disconnect', () => matchmaking.disconnect(socket));
+    registerFriendsHandlers(socket, friends);
+    socket.on('disconnect', () => { friends.disconnect(socket); matchmaking.disconnect(socket); });
   });
   // Public numbers for the "players online now" line (no names, no ids).
   matchmaking.presence = () => {
