@@ -36,6 +36,7 @@ function limiter(name, { limit, what }) {
   });
 }
 
+/* TEMPORARILY DISABLED ("too many attempts" per-IP limits). To switch them back on, delete the passthrough block below and uncomment this one.
 module.exports = {
   registerIp: limiter('register', { limit: 10, what: 'sign-up attempts' }),
   loginIp: limiter('login', { limit: 15, what: 'login attempts' }),
@@ -43,6 +44,18 @@ module.exports = {
   resendIp: limiter('resend', { limit: 5, what: 'code requests' }),
   forgotIp: limiter('forgot', { limit: 5, what: 'password reset requests' }),
   resetIp: limiter('reset', { limit: 15, what: 'reset attempts' }),
+  DAY: 24 * 60 * MINUTE,
+  WINDOW_MS
+};
+*/
+const passthrough = (req, res, next) => next();
+module.exports = {
+  registerIp: passthrough,
+  loginIp: passthrough,
+  verifyIp: passthrough,
+  resendIp: passthrough,
+  forgotIp: passthrough,
+  resetIp: passthrough,
   DAY: 24 * 60 * MINUTE,
   WINDOW_MS
 };
